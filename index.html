@@ -21,7 +21,8 @@
           boxShadow: {
             'neon-glow': '0 0 15px rgba(16, 185, 129, 0.35)',
             'neon-glow-lg': '0 0 25px rgba(16, 185, 129, 0.5)',
-            'amber-glow': '0 0 15px rgba(245, 158, 11, 0.35)'
+            'amber-glow': '0 0 15px rgba(245, 158, 11, 0.35)',
+            'amber-glow-lg': '0 0 25px rgba(245, 158, 11, 0.5)'
           }
         }
       }
@@ -199,9 +200,18 @@
           &lt;
         </button>
         
-        <!-- Pasek narzędzi montera: Zapis (Dyskietka) -> Licznik -> Plakietki -->
+        <!-- Pasek narzędzi montera: Przełącznik gotowości -> Zapis (Dyskietka) -> Licznik -> Plakietki -->
         <div class="flex items-center space-x-1.5 ml-auto flex-wrap gap-y-1">
           
+          <!-- Przełącznik Statusu Gotowości (Przesunięcie na lewo: Zakończone 🟢 / Prawo: W trakcie 🟡) -->
+          <div class="flex items-center bg-zinc-950 border border-zinc-850 rounded-xl px-2 h-10 space-x-2">
+            <span class="text-[9px] font-black text-zinc-500 uppercase tracking-wider select-none">Gotowe</span>
+            <button id="toggle-completion" onclick="toggleCompletionStatus()" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none bg-amber-500/10 border-amber-500/30" role="switch" aria-checked="false">
+              <!-- Kropka suwaka: domyślnie na prawo (translate-x-5) i na żółto -->
+              <span id="toggle-completion-dot" class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-amber-500 shadow-lg ring-0 transition duration-200 ease-in-out translate-x-5"></span>
+            </button>
+          </div>
+
           <!-- Szybki zapis (Dyskietka) -->
           <button id="btn-save-send-top" onclick="submitMetersToServer()" class="touch-target w-10 h-10 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl shadow-neon-glow hover:shadow-neon-glow-lg transition-all flex items-center justify-center" title="Zapisz i wyślij do chmury">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -311,7 +321,7 @@
 
   <!-- STOPKA -->
   <footer class="mt-auto py-4 border-t border-zinc-900 bg-zinc-950/80 px-4 text-center">
-    <p class="text-[10px] text-zinc-600">PV Cable Tracker SPA v3.1.6 • System Ewidencji Zużycia Okablowania Solarnego</p>
+    <p class="text-[10px] text-zinc-600">PV Cable Tracker SPA v3.1.7 • System Ewidencji Zużycia Okablowania Solarnego</p>
   </footer>
 
   <!-- CORE SYSTEM JAVASCRIPT -->
@@ -332,7 +342,8 @@
       selectedTrafo: "",    // dla trybu AC
       localEntries: [], 
       hasUnsavedChanges: false,
-      editMode: false // Uniwersalny tryb edycji/zamiany kolejności wierszy
+      editMode: false, // Uniwersalny tryb edycji/zamiany kolejności wierszy
+      isCompleted: false // Status gotowości aktywnego falownika/trafostacji (Toggle)
     };
 
     let pendingDeleteIndex = null;
@@ -585,6 +596,19 @@
       renderApp();
     }
 
+    function isInverterCompleted(inverterName, cableType = state.selectedCableType) {
+      const records = state.meters.filter(m => m.Falownik_WR === inverterName && getCableType(m) === cableType);
+      if (records.length === 0) return false;
+      return records.some(r => r.Zakonczono === true || r.Zakonczono === "true" || r.Zakonczono === 1 || r.Zakonczono === "1");
+    }
+
+    function isTrafoCompletedAC(trafoName) {
+      const cleanTrafoNum = trafoName.replace(/[^0-9]/g, "");
+      const records = state.meters.filter(m => getCableType(m) === "AC" && String(m.Trafostacja) === cleanTrafoNum);
+      if (records.length === 0) return false;
+      return records.some(r => r.Zakonczono === true || r.Zakonczono === "true" || r.Zakonczono === 1 || r.Zakonczono === "1");
+    }
+
     function renderInverterSelection() {
       document.getElementById('selected-team-display').innerText = `${state.selectedTeam} (${state.selectedCableType})`;
       document.getElementById('team-total-display').innerText = `${calculateTeamTotal(state.selectedTeam, state.selectedCableType).toFixed(2)} m`;
@@ -626,21 +650,45 @@
             const inverterName = `WR ${trafoNum}.${j}`;
             const inverterTotal = calculateInverterTotal(inverterName, "DC");
             const hasData = inverterTotal > 0;
+            const isCompleted = isInverterCompleted(inverterName, "DC");
             
             const firstTeam = getInverterTeamOwner(inverterName, "DC");
 
+            let cardClass = "";
+            let dotHTML = "";
+            let textClass = "";
+
+            if (hasData) {
+              if (isCompleted) {
+                // Falownik ZAKOŃCZONY - zielona ramka, zielony licznik, neon glow
+                cardClass = "bg-zinc-900 border-emerald-500/50 hover:border-emerald-500 shadow-neon-glow";
+                textClass = "text-emerald-400";
+                dotHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]"></span>`;
+              } else {
+                // Falownik W TRAKCIE (Domyślny) - żółta/bursztynowa ramka, żółty licznik, żółty glow
+                cardClass = "bg-zinc-900 border-amber-500/50 hover:border-amber-500 shadow-amber-glow";
+                textClass = "text-amber-400";
+                dotHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_#f59e0b]"></span>`;
+              }
+            } else {
+              // Brak wpisów - standardowy szary kfelek
+              cardClass = "bg-zinc-900/45 border-zinc-800/80 hover:border-zinc-850";
+              textClass = "text-zinc-400";
+              dotHTML = "";
+            }
+
             const button = document.createElement('button');
-            button.className = `touch-target p-3.5 rounded-2xl border text-left flex flex-col justify-between transition-all group ${hasData ? 'bg-zinc-900 border-emerald-500/30 hover:border-emerald-500/70 shadow-neon-glow' : 'bg-zinc-900/45 border-zinc-800/80 hover:border-zinc-800'}`;
+            button.className = `touch-target p-3.5 rounded-2xl border text-left flex flex-col justify-between transition-all group ${cardClass}`;
             button.onclick = () => selectInverter(inverterName, trafoName);
 
             button.innerHTML = `
               <div class="flex items-center justify-between w-full">
                 <span class="text-xs font-black text-zinc-100 tracking-wide group-hover:text-emerald-400 transition-colors">${inverterName}</span>
-                ${hasData ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]"></span>` : ''}
+                ${dotHTML}
               </div>
               <div class="mt-4">
                 <span class="text-[9px] text-zinc-500 uppercase font-semibold block tracking-wider">Zużycie kabla</span>
-                <span class="text-sm font-extrabold ${hasData ? 'text-emerald-400' : 'text-zinc-400'}">${inverterTotal.toFixed(2)} m</span>
+                <span class="text-sm font-extrabold ${textClass}">${inverterTotal.toFixed(2)} m</span>
                 ${firstTeam ? `<span class="text-[8px] block text-zinc-500 font-bold tracking-tight mt-1 truncate">Zapis: ${firstTeam}</span>` : ''}
               </div>
             `;
@@ -654,20 +702,44 @@
         Object.keys(state.config.trafos).forEach(trafoName => {
           const trafoSum = calculateTrafoTotal(trafoName, "AC");
           const hasData = trafoSum > 0;
+          const isCompleted = isTrafoCompletedAC(trafoName);
           const firstTeam = getTrafoTeamOwnerAC(trafoName);
 
+          let cardClass = "";
+          let dotHTML = "";
+          let textClass = "";
+
+          if (hasData) {
+            if (isCompleted) {
+              // Stacja ZAKOŃCZONA - zielona ramka, zielona suma, neon glow
+              cardClass = "bg-zinc-900 border-emerald-500/50 hover:border-emerald-500 shadow-neon-glow";
+              textClass = "text-emerald-400";
+              dotHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]"></span>`;
+            } else {
+              // Stacja W TRAKCIE (Domyślna) - żółta/bursztynowa ramka, żółta suma, amber glow
+              cardClass = "bg-zinc-900 border-amber-500/50 hover:border-amber-500 shadow-amber-glow";
+              textClass = "text-amber-400";
+              dotHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_#f59e0b]"></span>`;
+            }
+          } else {
+            // Brak wpisów - standardowy szary kfelek
+            cardClass = "bg-zinc-900/45 border-zinc-800/80 hover:border-zinc-850";
+            textClass = "text-zinc-400";
+            dotHTML = "";
+          }
+
           const button = document.createElement('button');
-          button.className = `touch-target p-4 rounded-2xl border text-left flex flex-col justify-between transition-all group ${hasData ? 'bg-zinc-900 border-emerald-500/30 hover:border-emerald-500/70 shadow-neon-glow' : 'bg-zinc-900/45 border-zinc-800/80 hover:border-zinc-800'}`;
+          button.className = `touch-target p-4 rounded-2xl border text-left flex flex-col justify-between transition-all group ${cardClass}`;
           button.onclick = () => selectTrafoAC(trafoName);
 
           button.innerHTML = `
             <div class="flex items-center justify-between w-full">
               <span class="text-sm font-black text-zinc-100 tracking-wide group-hover:text-emerald-400 transition-colors">${trafoName}</span>
-              ${hasData ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#10b981]"></span>` : ''}
+              ${dotHTML}
             </div>
             <div class="mt-4">
               <span class="text-[9px] text-zinc-500 uppercase font-semibold block tracking-wider">Suma Zużycia AC</span>
-              <span class="text-base font-extrabold ${hasData ? 'text-emerald-400' : 'text-zinc-400'}">${trafoSum.toFixed(2)} m</span>
+              <span class="text-base font-extrabold ${textClass}">${trafoSum.toFixed(2)} m</span>
               ${firstTeam ? `<span class="text-[8px] block text-zinc-500 font-bold tracking-tight mt-1 truncate">Zapis: ${firstTeam}</span>` : ''}
             </div>
           `;
@@ -694,7 +766,8 @@
         Odczyt_Koniec: 0,
         Zuzycie: 0,
         Zapas: 0,
-        Typ_Kabla: state.selectedCableType
+        Typ_Kabla: state.selectedCableType,
+        Zakonczono: state.isCompleted
       };
     }
 
@@ -705,6 +778,9 @@
       const existing = state.meters.filter(m => m.Falownik_WR === inverterName && getCableType(m) === "DC");
       state.localEntries = [];
       state.editMode = false; // reset edit mode
+
+      // Odczytaj status gotowości z bazy dla tego urządzenia
+      state.isCompleted = existing.some(e => e.Zakonczono === true || e.Zakonczono === "true" || e.Zakonczono === 1 || e.Zakonczono === "1");
 
       if (state.config.workMode === "Bębny") {
         if (existing.length > 0) {
@@ -720,7 +796,8 @@
             Odczyt_Koniec: parseFloat(e.Odczyt_Koniec) || 0,
             Zuzycie: parseFloat(e.Zuzycie) || 0,
             Zapas: parseFloat(e.Zapas) || 0,
-            Typ_Kabla: "DC"
+            Typ_Kabla: "DC",
+            Zakonczono: e.Zakonczono === true || e.Zakonczono === "true" || e.Zakonczono === 1 || e.Zakonczono === "1"
           }));
         } else {
           state.localEntries.push(createEmptyRecord("Bęben #1", 500));
@@ -744,7 +821,8 @@
               Odczyt_Koniec: parseFloat(found.Odczyt_Koniec) || 0,
               Zuzycie: parseFloat(found.Zuzycie) || 0,
               Zapas: parseFloat(found.Zapas) || 0,
-              Typ_Kabla: "DC"
+              Typ_Kabla: "DC",
+              Zakonczono: found.Zakonczono === true || found.Zakonczono === "true" || found.Zakonczono === 1 || found.Zakonczono === "1"
             });
           } else {
             state.localEntries.push({
@@ -759,7 +837,8 @@
               Odczyt_Koniec: 0,
               Zuzycie: 0,
               Zapas: 0,
-              Typ_Kabla: "DC"
+              Typ_Kabla: "DC",
+              Zakonczono: state.isCompleted
             });
           }
         }
@@ -779,6 +858,9 @@
       const existing = state.meters.filter(m => getCableType(m) === "AC" && String(m.Trafostacja) === cleanTrafoNum);
       state.localEntries = [];
 
+      // Odczytaj status gotowości z bazy dla tej stacji
+      state.isCompleted = existing.some(e => e.Zakonczono === true || e.Zakonczono === "true" || e.Zakonczono === 1 || e.Zakonczono === "1");
+
       for (let j = 1; j <= wrCount; j++) {
         const inverterName = `WR ${cleanTrafoNum}.${j}`;
         const found = existing.find(e => e.Falownik_WR === inverterName);
@@ -796,7 +878,8 @@
             Odczyt_Koniec: parseFloat(found.Odczyt_Koniec) || 0,
             Zuzycie: parseFloat(found.Zuzycie) || 0,
             Zapas: 0,
-            Typ_Kabla: "AC"
+            Typ_Kabla: "AC",
+            Zakonczono: found.Zakonczono === true || found.Zakonczono === "true" || found.Zakonczono === 1 || found.Zakonczono === "1"
           });
         } else {
           state.localEntries.push({
@@ -811,13 +894,45 @@
             Odczyt_Koniec: 0,
             Zuzycie: 0,
             Zapas: 0,
-            Typ_Kabla: "AC"
+            Typ_Kabla: "AC",
+            Zakonczono: state.isCompleted
           });
         }
       }
 
       state.hasUnsavedChanges = false;
       renderApp();
+    }
+
+    function toggleCompletionStatus() {
+      state.isCompleted = !state.isCompleted;
+      state.hasUnsavedChanges = true;
+      
+      // Zaktualizuj status w lokalnej strukturze danych wejściowych
+      state.localEntries.forEach(entry => {
+        entry.Zakonczono = state.isCompleted;
+      });
+      
+      updateToggleUI();
+      showStatusMessage(state.isCompleted ? "Oznaczono obiekt jako zakończony (Zapisze się po wysłaniu do chmury)." : "Oznaczono obiekt jako w trakcie prac.", "success");
+    }
+
+    function updateToggleUI() {
+      const toggleBtn = document.getElementById('toggle-completion');
+      const toggleDot = document.getElementById('toggle-completion-dot');
+      if (!toggleBtn || !toggleDot) return;
+
+      if (state.isCompleted) {
+        // ZAKOŃCZONE (Przesunięcie na lewo: translate-x-0)
+        toggleBtn.className = "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none bg-emerald-500/20 border-emerald-500/30";
+        toggleDot.className = "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-emerald-500 shadow-lg ring-0 transition duration-200 ease-in-out translate-x-0";
+        toggleBtn.setAttribute('aria-checked', 'true');
+      } else {
+        // W TRAKCIE (Przesunięcie na prawo: translate-x-5 - domyślny status)
+        toggleBtn.className = "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none bg-amber-500/10 border-amber-500/30";
+        toggleDot.className = "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-amber-500 shadow-lg ring-0 transition duration-200 ease-in-out translate-x-5";
+        toggleBtn.setAttribute('aria-checked', 'false');
+      }
     }
 
     function toggleEditMode() {
@@ -835,7 +950,6 @@
       const item2 = state.localEntries[idx2];
       
       if (state.selectedCableType === "DC") {
-        // Dla trybu DC zachowujemy przypisane etykiety na sztywno przy indeksach
         const label1 = item1.Numer_Bębna_Stringu;
         const label2 = item2.Numer_Bębna_Stringu;
         
@@ -845,7 +959,6 @@
         state.localEntries[idx1].Numer_Bębna_Stringu = label1;
         state.localEntries[idx2].Numer_Bębna_Stringu = label2;
       } else {
-        // Dla trybu AC zachowujemy falowniki na sztywno przy indeksach
         const label1 = item1.Falownik_WR;
         const label2 = item2.Falownik_WR;
         
@@ -861,13 +974,11 @@
     }
 
     function renderMonterForm() {
-      // Dynamiczne uaktualnianie plakietek stanu u góry (Skracanie Team X -> TX)
       const activeTeamBadge = document.getElementById('active-team-badge');
       if (activeTeamBadge) {
         activeTeamBadge.innerText = state.selectedTeam.replace("Team ", "T");
       }
 
-      // Dynamiczne uaktualnianie plakietki urządzenia/stacji (Trafo X -> TS X)
       const activeInverterBadge = document.getElementById('active-inverter-badge');
       if (activeInverterBadge) {
         if (state.selectedCableType === "DC") {
@@ -879,7 +990,6 @@
 
       const isDrumMode = (state.selectedCableType === "DC" && state.config.workMode === "Bębny");
 
-      // Dynamiczna aktualizacja licznika na bardzo krótkie formy B:X, S:X, F:X
       const topDrumsCounter = document.getElementById('top-drums-counter');
       if (topDrumsCounter) {
         if (state.selectedCableType === "DC") {
@@ -893,6 +1003,9 @@
         }
         topDrumsCounter.classList.remove('hidden');
       }
+
+      // Aktualizuj stan przełącznika "Gotowe" w UI
+      updateToggleUI();
 
       const recordsContainer = document.getElementById('records-list');
       recordsContainer.innerHTML = "";
@@ -909,7 +1022,6 @@
         
         const rowLabel = state.selectedCableType === "DC" ? entry.Numer_Bębna_Stringu : entry.Falownik_WR;
 
-        // Generowanie lokalnych przycisków w nagłówku każdego wiersza
         const editBtnHTML = `
           <button type="button" onclick="toggleEditMode()" class="w-7 h-7 bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-amber-400 rounded-lg flex items-center justify-center transition-all ${state.editMode ? 'bg-amber-500/25 border-amber-500 text-amber-400 shadow-amber-glow animate-pulse' : ''}" title="Tryb edycji kolejności">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -931,7 +1043,6 @@
           </div>
         `;
 
-        // Określenie stylistyki i kolorystyki wiersza w zależności od stanu edycji i własności
         if (state.editMode) {
           borderClass = "border-amber-500/80 bg-amber-950/15 hover:border-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.15)] border-dashed";
           headerHTML = `
@@ -971,7 +1082,6 @@
 
         itemRow.className = `p-3.5 border rounded-xl space-y-3 relative transition-all ${borderClass}`;
 
-        // Panel sterowania rzędem (strzałki zamiany pozycji góra/dół lub usuwanie bębna)
         let controlSectionHTML = "";
         if (state.editMode) {
           controlSectionHTML = `
@@ -993,7 +1103,6 @@
         }
 
         if (state.selectedCableType === "DC" && state.config.workMode === "Bębny") {
-          // Widok bębna DC (3 pola wejściowe)
           itemRow.innerHTML = `
             <div class="flex justify-between items-center pb-2 border-b border-zinc-900" id="record-header-${index}">
               ${headerHTML}
@@ -1027,7 +1136,6 @@
             </div>
           `;
         } else {
-          // Widok Stringów (DC) lub Falowników (AC) (2 pola wejściowe)
           const consumptionLabel = state.selectedCableType === "DC" ? "Zużycie stringu:" : "Zużycie AC:";
           itemRow.innerHTML = `
             <div class="flex items-center justify-between pb-1 border-b border-zinc-900/60 mb-2" id="record-header-${index}">
@@ -1065,8 +1173,9 @@
         record[fieldName] = parseFloat(value) || 0;
       }
 
-      // Warunek logiczny: zużycie obliczamy tylko wtedy, gdy odczyt końca jest większy od zera.
-      // Działa to uniwersalnie dla trybu Bębnów (DC), Stringów (DC) oraz kabli AC.
+      // Przypisz status gotowości przełącznika bezpośrednio do rekordu pomiarowego
+      record.Zakonczono = state.isCompleted;
+
       if (record.Odczyt_Koniec > 0) {
         record.Zuzycie = Math.abs(record.Odczyt_Start - record.Odczyt_Koniec);
       } else {
@@ -1079,7 +1188,6 @@
 
       if (state.selectedCableType === "DC" && state.config.workMode === "Bębny") {
         record.Zapas = record.Dlugosc_Bebna === 0 ? 0 : record.Dlugosc_Bebna - record.Zuzycie;
-        // Zabezpieczenie przed ujemnym zapasem (jeśli zapas < 0, ustawiamy go na 0)
         if (record.Zapas < 0) {
           record.Zapas = 0;
         }
@@ -1100,7 +1208,6 @@
         zapasLabel.innerText = `${record.Zapas.toFixed(2)} m`;
       }
 
-      // Dynamiczna korekta klas CSS i nagłówków rzędu
       const rowElement = document.getElementById(`record-row-${index}`);
       const headerElement = document.getElementById(`record-header-${index}`);
       if (rowElement && headerElement) {
@@ -1176,7 +1283,6 @@
       renderMonterForm();
     }
 
-    // Ostrzeżenie przed usunięciem wiersza bębna
     function askRemoveRecordRow(index) {
       pendingDeleteIndex = index;
       const entry = state.localEntries[index];
@@ -1204,7 +1310,6 @@
 
       state.localEntries.splice(index, 1);
       
-      // Przywrócenie uporządkowanych etykiet po usunięciu bębna ze środka listy
       state.localEntries.forEach((entry, idx) => {
         entry.Numer_Bębna_Stringu = `Bęben #${idx + 1}`;
       });
@@ -1329,11 +1434,13 @@
       
       const activeEntries = state.localEntries.filter(e => (parseFloat(e.Zuzycie) || 0) > 0);
 
+      // Dodaj status gotowości z przełącznika do każdego wysyłanego rekordu
       const mappedPayload = activeEntries.map(e => ({
         ...e,
         Team: e.Team || state.selectedTeam,
         Data_Wpisu: payloadDate,
-        Typ_Kabla: state.selectedCableType
+        Typ_Kabla: state.selectedCableType,
+        Zakonczono: state.isCompleted
       }));
 
       const body = {
@@ -1487,6 +1594,7 @@
       renderApp();
     }
 
+    // Bezpieczne generowanie UUID
     function generateUUID() {
       return 'rec-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
         var r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
